@@ -1,0 +1,225 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+  viewBox="0 0 680 860"
+  width="2040" height="2580"
+  role="img"
+  style="font-family: 'Inter', 'Segoe UI', sans-serif; background: #0f1117;">
+
+  <title>PRJ-07 Busca Híbrida (Hybrid RAG) — GIULIA AI Engineering Ecosystem</title>
+  <desc>Pipeline de Busca Híbrida com Fusão de Ranks Recíprocos (RRF) e Re-Ranker: Query → ChromaDB (Semântica) + BM25 (Lexical) → RRF Fusion → Cross-Encoder Re-Ranker → LLM Response</desc>
+
+  <defs>
+    <!-- Arrow marker -->
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L8,3 z" fill="var(--arr-color, #4a5568)"/>
+    </marker>
+
+    <!-- Glow filter for central database and engine -->
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="4" result="coloredBlur"/>
+      <feMerge><feMergeNode in="coloredBlur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #161b27;
+      --border-primary: rgba(255,255,255,0.15);
+      --border-secondary: rgba(255,255,255,0.08);
+      --border-tertiary: rgba(255,255,255,0.05);
+      --text-primary: #e8eaf0;
+      --text-secondary: #8892a4;
+    }
+
+    .th {
+      fill: #e8eaf0;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+    }
+    .ts {
+      fill: #8892a4;
+      font-size: 10px;
+      font-weight: 400;
+    }
+    .arr {
+      stroke-width: 1.2;
+      fill: none;
+    }
+
+    /* Node colors following standard convention */
+    .c-gray  rect { fill: #1e2330; stroke: rgba(148,163,184,0.4); }
+    .c-teal  rect { fill: #0d2d2d; stroke: rgba( 45,212,191,0.45); }
+    .c-purple rect { fill: #1e1530; stroke: rgba(139,92, 246,0.5); }
+    .c-blue  rect { fill: #0d1e3d; stroke: rgba( 59,130,246,0.6); }
+    .c-amber rect { fill: #2d1f00; stroke: rgba(245,158, 11,0.5); }
+    .c-coral rect { fill: #2d1010; stroke: rgba(239, 68, 68,0.5); }
+    .c-green rect { fill: #0d2d1a; stroke: rgba( 34,197, 94,0.5); }
+
+    .c-gray  .th { fill: #94a3b8; }
+    .c-teal  .th { fill: #2dd4bf; }
+    .c-purple .th { fill: #a78bfa; }
+    .c-blue  .th { fill: #60a5fa; }
+    .c-amber .th { fill: #fbbf24; }
+    .c-coral .th { fill: #f87171; }
+    .c-green .th { fill: #4ade80; }
+
+    /* Hover effect */
+    .node { cursor: pointer; transition: opacity 0.2s; }
+    .node:hover { opacity: 0.82; }
+    .node:hover rect { stroke-width: 1.5 !important; }
+
+    /* Arrow colors per flow */
+    .arr-gray   { stroke: rgba(148,163,184,0.4); }
+    .arr-teal   { stroke: rgba( 45,212,191,0.4); }
+    .arr-purple { stroke: rgba(139, 92,246,0.4); }
+    .arr-blue   { stroke: rgba( 59,130,246,0.5); }
+    .arr-green  { stroke: rgba( 34,197, 94,0.4); }
+    .arr-amber  { stroke: rgba(245, 158, 11, 0.4); }
+    .arr-coral  { stroke: rgba(239, 68, 68, 0.4); }
+
+    /* Phase labels */
+    .phase-label {
+      fill: rgba(255,255,255,0.3);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+    }
+  </style>
+
+  <!-- BACKGROUND PANEL -->
+  <rect width="680" height="860" fill="#0f1117"/>
+
+  <!-- Header -->
+  <rect x="0" y="0" width="680" height="56" fill="#0d1117"/>
+  <text x="340" y="24" text-anchor="middle" dominant-baseline="central"
+    font-size="13" font-weight="700" fill="#e8eaf0">
+    PRJ-07 · Hybrid RAG (Busca Híbrida)
+  </text>
+  <text x="340" y="44" text-anchor="middle" dominant-baseline="central"
+    font-size="10" fill="#2dd4bf" letter-spacing="2">
+    RECIPROCAL RANK FUSION · CROSS-ENCODER RERANKING · CHROMADB &amp; BM25
+  </text>
+
+  <!-- ══════════════════════════════════════════════════
+       FASE 1: PARALLEL RETRIEVAL (DENSE & SPARSE)
+  ══════════════════════════════════════════════════ -->
+  <text class="phase-label" x="40" y="88">FASE 1: BUSCA PARALELA (DENSOS E ESPARSOS)</text>
+  <line x1="40" y1="96" x2="640" y2="96" stroke="rgba(255,255,255,0.05)" stroke-width="0.5" stroke-dasharray="4 4"/>
+
+  <!-- Node: User Query -->
+  <g class="node c-amber" onclick="sendPrompt('Como a consulta original é repassada para as duas buscas em paralelo?')">
+    <rect x="40" y="150" width="160" height="52" rx="8" stroke-width="0.5"/>
+    <text class="th" x="120" y="170" text-anchor="middle" dominant-baseline="central">🙋 Consulta do Usuário</text>
+    <text class="ts" x="120" y="189" text-anchor="middle" dominant-baseline="central">Pergunta em Texto Livre</text>
+  </g>
+
+  <!-- Split arrows -->
+  <path d="M 200 176 L 230 130 L 258 130" class="arr arr-gray" marker-end="url(#arrow)"/>
+  <path d="M 200 176 L 230 220 L 258 220" class="arr arr-gray" marker-end="url(#arrow)"/>
+
+  <!-- Node: Dense Retriever (ChromaDB) -->
+  <g class="node c-blue" onclick="sendPrompt('Como funciona a busca densa (vetorial) no ChromaDB usando embeddings?')">
+    <rect x="260" y="105" width="180" height="52" rx="8" stroke-width="0.5"/>
+    <text class="th" x="350" y="125" text-anchor="middle" dominant-baseline="central">📐 Busca Densa (Vetorial)</text>
+    <text class="ts" x="350" y="144" text-anchor="middle" dominant-baseline="central">ChromaDB + Nomic Embeddings</text>
+  </g>
+
+  <!-- Node: Sparse Retriever (BM25) -->
+  <g class="node c-teal" onclick="sendPrompt('Como funciona a busca esparsa (lexical) via algoritmo BM25?')">
+    <rect x="260" y="195" width="180" height="52" rx="8" stroke-width="0.5"/>
+    <text class="th" x="350" y="215" text-anchor="middle" dominant-baseline="central">📝 Busca Esparsa (Lexical)</text>
+    <text class="ts" x="350" y="234" text-anchor="middle" dominant-baseline="central">Algoritmo BM25 (Frequência/TF-IDF)</text>
+  </g>
+
+  <!-- ══════════════════════════════════════════════════
+       FASE 2: RANK FUSION ENGINE (RRF)
+  ══════════════════════════════════════════════════ -->
+  <text class="phase-label" x="40" y="295">FASE 2: FUSÃO DE RANKS (RRF ENGINE)</text>
+  <line x1="40" y1="303" x2="640" y2="303" stroke="rgba(255,255,255,0.05)" stroke-width="0.5" stroke-dasharray="4 4"/>
+
+  <!-- Arrow from Dense to Fusion -->
+  <path d="M 440 131 L 490 131 L 490 320" class="arr arr-blue" marker-end="url(#arrow)"/>
+  <!-- Arrow from Sparse to Fusion -->
+  <path d="M 440 221 L 490 221 L 490 320" class="arr arr-teal" marker-end="url(#arrow)"/>
+
+  <!-- Node: RRF Fusion Engine -->
+  <g class="node c-purple" filter="url(#glow)" onclick="sendPrompt('O que é Reciprocal Rank Fusion (RRF) e como a pontuação é calculada?')">
+    <rect x="380" y="320" width="220" height="62" rx="10" stroke-width="1.5"/>
+    <text class="th" x="490" y="342" text-anchor="middle" dominant-baseline="central">🌀 RRF Fusion Engine</text>
+    <text class="ts" x="490" y="363" text-anchor="middle" dominant-baseline="central">Score: 1 / (k + rank_dense)</text>
+    <text class="ts" x="490" y="373" text-anchor="middle" dominant-baseline="central">+ 1 / (k + rank_sparse)</text>
+  </g>
+
+  <!-- ══════════════════════════════════════════════════
+       FASE 3: CROSS-ENCODER RERANKING
+  ══════════════════════════════════════════════════ -->
+  <text class="phase-label" x="40" y="435">FASE 3: RERANQUEAMENTO PROFUNDO (CROSS-ENCODER)</text>
+  <line x1="40" y1="443" x2="640" y2="443" stroke="rgba(255,255,255,0.05)" stroke-width="0.5" stroke-dasharray="4 4"/>
+
+  <!-- Arrow from RRF to ReRanker -->
+  <path d="M 490 382 L 490 460" class="arr arr-purple" marker-end="url(#arrow)"/>
+
+  <!-- Node: Cross-Encoder Re-Ranker -->
+  <g class="node c-coral" onclick="sendPrompt('Como o modelo Cross-Encoder avalia a relevância profunda entre query e documento?')">
+    <rect x="360" y="460" width="260" height="62" rx="8" stroke-width="0.5"/>
+    <text class="th" x="490" y="482" text-anchor="middle" dominant-baseline="central">🎯 Cross-Encoder ReRanker</text>
+    <text class="ts" x="490" y="503" text-anchor="middle" dominant-baseline="central">Modelo: bge-reranker-large local</text>
+    <text class="ts" x="490" y="513" text-anchor="middle" dominant-baseline="central">Análise semântica profunda e reordenação</text>
+  </g>
+
+  <!-- Arrow from ReRanker to Context -->
+  <path d="M 490 522 L 490 560 L 320 560" class="arr arr-coral" marker-end="url(#arrow)"/>
+
+  <!-- Node: Reranked Context -->
+  <g class="node c-green" onclick="sendPrompt('Como os top-K documentos reordenados são injetados no contexto do LLM?')">
+    <rect x="140" y="535" width="180" height="52" rx="8" stroke-width="0.5"/>
+    <text class="th" x="230" y="555" text-anchor="middle" dominant-baseline="central">📄 Contexto Otimizado</text>
+    <text class="ts" x="230" y="574" text-anchor="middle" dominant-baseline="central">Top-K Documentos Re-Ranqueados</text>
+  </g>
+
+  <!-- ══════════════════════════════════════════════════
+       FASE 4: INFERÊNCIA E RESPOSTA
+  ══════════════════════════════════════════════════ -->
+  <text class="phase-label" x="40" y="625">FASE 4: SÍNTESE E RETORNO</text>
+  <line x1="40" y1="633" x2="640" y2="633" stroke="rgba(255,255,255,0.05)" stroke-width="0.5" stroke-dasharray="4 4"/>
+
+  <!-- Arrow from Context to LLM -->
+  <line x1="230" y1="587" x2="230" y2="650" class="arr arr-green" marker-end="url(#arrow)"/>
+
+  <!-- Node: LLM Synthesizer -->
+  <g class="node c-coral" onclick="sendPrompt('Como o Ollama / Llama 3.2 processa o contexto otimizado para gerar a resposta?')">
+    <rect x="140" y="650" width="180" height="52" rx="8" stroke-width="0.5"/>
+    <text class="th" x="230" y="670" text-anchor="middle" dominant-baseline="central">🤖 LLM Synthesizer</text>
+    <text class="ts" x="230" y="689" text-anchor="middle" dominant-baseline="central">Ollama: Llama 3.2 Local</text>
+  </g>
+
+  <!-- Arrow from LLM to Output -->
+  <line x1="230" y1="702" x2="230" y2="740" class="arr arr-coral" marker-end="url(#arrow)"/>
+
+  <!-- Node: Output Response -->
+  <g class="node c-green" onclick="sendPrompt('Como a resposta final é apresentada no frontend Streamlit?')">
+    <rect x="70" y="740" width="320" height="52" rx="8" stroke-width="0.5"/>
+    <text class="th" x="230" y="760" text-anchor="middle" dominant-baseline="central">✅ Resposta Híbrida de Alta Relevância</text>
+    <text class="ts" x="230" y="779" text-anchor="middle" dominant-baseline="central">Fusão perfeita entre precisão semântica e lexical</text>
+  </g>
+
+  <!-- ══════════════════════════════════════════════════
+       FOOTER — METRICS
+  ══════════════════════════════════════════════════ -->
+  <rect x="40" y="810" width="600" height="24" rx="4"
+    fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="0.5"/>
+  <text class="ts" x="340" y="822" text-anchor="middle" dominant-baseline="central" opacity="0.7">
+    Métricas Reais: 8 arquivos Python · 312 linhas · 3 testes pytest OK (1.81s) · Epic GARE-78 Done
+  </text>
+
+  <script type="text/javascript">
+    function sendPrompt(msg) {
+      if (window.parent &amp;&amp; window.parent.postMessage) {
+        window.parent.postMessage({ type: 'sendPrompt', content: msg }, '*');
+      }
+      console.log('[GIULIA Diagram] Prompt:', msg);
+    }
+  </script>
+</svg>
