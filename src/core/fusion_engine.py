@@ -1,21 +1,23 @@
 import os
 from typing import List, Dict
 from dotenv import load_dotenv
-from langchain_ollama import ChatOllama
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.documents import Document
-from INFRA.lib.observatory import track_step
+from shared.infra.lib.observatory import track_step
+
+from .llm_factory import get_llm, resolve_model, resolve_provider
 
 load_dotenv()
 
 class FusionEngine:
-    def __init__(self, retriever):
+    def __init__(self, retriever, provider: str = None, model: str = None):
         self.retriever = retriever
         self.tracker = getattr(retriever, 'tracker', None)
-        model_name = os.getenv("ENGINE_MODEL_NAME", "llama3.2:3b")
-        base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-        self.llm = ChatOllama(model=model_name, base_url=base_url, temperature=0.0)
+        # provider/modelo vêm da fábrica: sem argumento, usa LLM_PROVIDER do .env.
+        self.provider = resolve_provider(provider)
+        self.model_name = resolve_model(self.provider, model)
+        self.llm = get_llm(self.provider, self.model_name, temperature=0.0)
         
         # Prompt para RAG-Fusion
         self.query_gen_prompt = ChatPromptTemplate.from_template(

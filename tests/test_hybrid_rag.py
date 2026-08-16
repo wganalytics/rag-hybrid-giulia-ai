@@ -50,7 +50,7 @@ def test_rrf_algorithm():
     assert len(fused) == 2
     assert fused[0].page_content in ["A", "B"]
 
-@patch('src.core.fusion_engine.ChatOllama')
+@patch('src.core.fusion_engine.get_llm')
 def test_query_generation(mock_llm):
     # Usa FakeListChatModel que é uma instância real de Runnable
     fake_llm = FakeListChatModel(responses=["Pergunta 1\nPergunta 2\nPergunta 3"])

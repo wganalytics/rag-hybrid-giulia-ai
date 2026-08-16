@@ -1,7 +1,7 @@
 from typing import List
 from sentence_transformers import CrossEncoder
 from langchain_core.documents import Document
-from INFRA.lib.observatory import track_step
+from shared.infra.lib.observatory import track_step
 
 
 class Reranker:

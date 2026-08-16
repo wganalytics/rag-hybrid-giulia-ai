@@ -1,146 +1,214 @@
-# PRJ-07: Busca Híbrida de Alta Relevância (Hybrid RAG)
+# PRJ-07 — Hybrid RAG (Busca Densa + Esparsa + RAG-Fusion + Re-ranking)
 
-Fusão perfeita de precisão semântica (busca densa vetorial) e lexical (busca esparsa por palavras-chave) otimizada com algoritmo RRF (Reciprocal Rank Fusion) e Cross-Encoder Re-Ranker local.
+Motor de busca de alta precisão: o 7º projeto de uma progressão de 8 técnicas de RAG, que combina recuperação híbrida (vetorial + BM25), expansão de consulta via RAG-Fusion com Reciprocal Rank Fusion e uma camada final de re-ranking por cross-encoder.
 
-![Python](https://img.shields.io/badge/Python-3.12-blue?style=for-the-badge&logo=python&logoColor=white)
-![ChromaDB](https://img.shields.io/badge/ChromaDB-Enabled-blue?style=for-the-badge&logo=google-cloud&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.111-green?style=for-the-badge&logo=fastapi&logoColor=white)
-![Streamlit](https://img.shields.io/badge/Streamlit-1.38-red?style=for-the-badge&logo=streamlit&logoColor=white)
-![Ollama](https://img.shields.io/badge/Ollama-llama3.2-orange?style=for-the-badge)
+## Visão geral
 
----
+Os projetos anteriores desta série (PRJ-01 a PRJ-06) exploram recuperação puramente vetorial — a pergunta e os documentos são convertidos em embeddings e comparados por similaridade semântica. Isso funciona bem para significado, mas tem um ponto cego conhecido: busca densa erra em termos exatos — siglas, códigos, nomes próprios, números de erro — porque o embedding tende a "diluir" tokens raros em favor do sentido geral da frase.
 
-## 📖 O que é
+Este projeto ataca esse ponto cego combinando duas estratégias de recuperação que falham em lugares diferentes:
 
-A busca semântica vetorial clássica (Dense Retrieval) é ótima para capturar sinônimos e intenções abstratas do usuário. No entanto, ela falha significativamente quando a pergunta exige correspondências exatas por códigos de erro, números de série, IDs ou jargões técnicos específicos (ex: "erro `0x800F081F`"). Nesses cenários, a busca lexical tradicional (Sparse Retrieval) baseada em correspondência de termos exatos se sobressai.
+- **Busca densa (vetorial)** — ChromaDB com embeddings Ollama, boa em similaridade semântica.
+- **Busca esparsa (léxica)** — BM25, boa em correspondência exata de termos.
 
-Este projeto introduz um **Motor de Busca Híbrida de Alta Relevância (Hybrid RAG)** que combina os pontos fortes das duas abordagens em paralelo:
-1. **Busca Densa (Vetorial):** ChromaDB usando embeddings nomic-embed-text locais.
-2. **Busca Esparsa (Lexical):** Algoritmo BM25 nativo.
+As duas rodam em paralelo via `EnsembleRetriever` do LangChain, que pondera e mescla os dois rankings. Em cima disso, o projeto aplica **RAG-Fusion**: em vez de buscar só com a pergunta original, gera variações dela (mesma intenção, palavras diferentes) para cobrir mais formas de formular a mesma necessidade, busca para cada variação e funde todos os rankings resultantes com **Reciprocal Rank Fusion (RRF)** — um algoritmo que soma `1 / (k + posição)` para cada documento em cada lista, favorecendo quem aparece bem posicionado de forma consistente em várias buscas, não só quem vence em uma única.
 
-Os resultados das duas buscas são unificados através do algoritmo **RRF (Reciprocal Rank Fusion)** para gerar um ranqueamento preliminar equilibrado. Em seguida, o contexto é refinado por um modelo de **Cross-Encoder Re-Ranker (bge-reranker-large)** local que realiza uma análise bidirecional profunda de relevância, reordenando os top-K documentos e garantindo que apenas os dados de altíssima relevância sejam expostos ao LLM (llama3.2:3b via Ollama) para a resposta final.
+Por fim, os documentos fundidos passam por um **Reranker** — um cross-encoder (`sentence-transformers`) que lê o par (pergunta, documento) inteiro de uma vez e produz um score de relevância mais preciso que qualquer método de embedding independente, escolhendo os N documentos finais que efetivamente vão para o contexto do LLM.
 
----
+O resultado é um pipeline em camadas onde cada etapa corrige uma fraqueza da anterior: BM25 cobre o que o vetor perde, RAG-Fusion cobre o que uma única formulação de pergunta perde, e o reranker corrige a imprecisão de rankings baseados em similaridade de embedding.
 
-## 🏗️ Arquitetura do Sistema
+## Funcionalidades
 
-![Arquitetura do Hybrid RAG](assets/diagram.svg)
+- Ingestão de texto livre via interface (adiciona documentos ao ChromaDB e re-sincroniza o índice BM25 automaticamente).
+- Busca híbrida simples (vetor + BM25 ponderados) exibida lado a lado com o pipeline avançado.
+- Pipeline avançado RAG-Fusion: geração de variações de pergunta → busca múltipla → fusão RRF → re-ranking por cross-encoder.
+- Painel de métricas de performance (latência total e breakdown por etapa) via `MetricsTracker` do ecossistema.
+- Seletor de motor de LLM multi-provider na própria interface, com teste ao vivo de cada provider antes de oferecê-lo.
+- Diagnóstico de saúde dos providers que distingue "configurado" (tem chave e SDK) de "verificado" (respondeu a uma chamada real), com classificação do motivo de falha (sem crédito, chave inválida, limite de taxa, modelo inexistente, rede).
 
-### Divisão de Camadas (Clean Architecture)
+## Arquitetura
 
-| Camada | Pasta / Componente | Função |
-| :--- | :--- | :--- |
-| **Frontend** | `frontend/app.py` | UI Streamlit rica que exibe os scores de RRF e Re-Ranker, além de console de logs |
-| **RAG Core Engine** | `src/core/hybrid_retriever.py` | Coordenação do Ensemble Retriever com pesos customizáveis |
-| **Fusion &amp; ReRanking** | `src/core/fusion_engine.py` e `reranker.py` | Algoritmos de unificação RRF e Cross-Encoder Re-Ranker |
-| **Infraestrutura** | `INFRA/lib/observatory.py` | Monitoramento e telemetria de latência para cada etapa do pipeline |
+```mermaid
+flowchart TD
+    Q[Pergunta do usuário] --> FE[FusionEngine.generate_queries]
+    FE -->|LLM gera 3 variações| QV["Pergunta original + 3 variações"]
 
----
+    QV --> R1[HybridEngine.retrieve]
 
-## 🛠️ Diferenciais Técnicos
+    subgraph R1[Busca híbrida por variação]
+        direction LR
+        VEC[Busca vetorial<br/>ChromaDB] 
+        BM25[Busca por palavra-chave<br/>BM25Retriever]
+        VEC --> ENS[EnsembleRetriever<br/>combina os dois rankings]
+        BM25 --> ENS
+    end
 
-*   **Busca Paralela Sincronizada (Ensemble):** Execução simultânea de ChromaDB e BM25 com pesos configuráveis via variáveis de ambiente.
-*   **Reciprocal Rank Fusion (RRF):** Algoritmo matemático que pontua os documentos de acordo com suas posições relativas nas duas buscas, mitigando a distorção de escalas de pontuação diferentes.
-*   **Cross-Encoder ReRanker Local:** Implementa o `bge-reranker-large` da HuggingFace localmente para recalcular scores entre a query e os trechos de texto de forma contextual profunda.
-*   **Telemetria Embutida (`INFRA`):** Monitor de performance detalhado com breakdown de latência em milissegundos para cada etapa (Retrieve Híbrido, Fusão RRF e Re-Ranqueamento).
-
----
-
-## ⚙️ Stack de Tecnologias
-
-| Tecnologia | Versão Requisitada | Papel no Projeto |
-| :--- | :--- | :--- |
-| **Python** | `3.12+` | Ambiente de execução e lógica de orquestração |
-| **ChromaDB** | `0.5+` | Banco de dados vetorial de alta performance |
-| **LangChain** | `0.3+` | Orquestração de chains e integrador Ensemble |
-| **SentenceTransformers** | `3.0+` | Execução do Cross-Encoder Re-Ranker |
-| **Streamlit** | `1.38+` | Interface administrativa interativa |
-| **Ollama** | `Llama 3.2` | Engine de inferência local e geração final de respostas |
-
----
-
-## 🚀 Como Rodar o Projeto do Zero
-
-### 1. Clonar e Acessar o Projeto
-```bash
-git clone https://github.com/wganalytics/rag-hybrid-giulia-ai.git
-cd rag-hybrid-giulia-ai
+    R1 --> RRF[FusionEngine.reciprocal_rank_fusion<br/>RRF: score = Σ 1 / k+rank]
+    RRF --> RR[Reranker<br/>cross-encoder ms-marco-MiniLM-L-6-v2]
+    RR --> TOPN[Top-N documentos finais]
+    TOPN --> GEN[Geração de resposta<br/>LLM via llm_factory]
 ```
 
-### 2. Configurar Variáveis de Ambiente
-Copie o modelo de configuração `.env.template`:
-```bash
-cp .env.template .env
+A busca híbrida simples (`HybridEngine.retrieve`, coluna esquerda da UI) usa apenas a pergunta original. O pipeline avançado (`FusionEngine.hybrid_fusion_retrieve` + `Reranker.rerank`, coluna direita) é o que aplica fusão de múltiplas queries e re-ranking.
+
+## Stack tecnológica
+
+| Camada | Tecnologia |
+|---|---|
+| Orquestração de recuperação | LangChain (`langchain`, `langchain-community`) |
+| Busca vetorial | ChromaDB (`langchain-chroma`) |
+| Busca por palavra-chave | BM25 (`rank_bm25`, via `langchain_community.retrievers.BM25Retriever`) |
+| Combinação densa+esparsa | `EnsembleRetriever` (`langchain.retrievers`) |
+| Embeddings | Ollama (`langchain-ollama`, `OllamaEmbeddings`) |
+| Re-ranking | Cross-encoder (`sentence-transformers`, modelo `cross-encoder/ms-marco-MiniLM-L-6-v2`) |
+| LLM de geração/fusão | Multi-provider — Ollama, Google Gemini, xAI Grok, Groq Cloud (ver seção própria) |
+| Interface | Streamlit |
+| Observabilidade | `MetricsTracker` / `track_step` (`shared/infra/lib/observatory`, compartilhado no monorepo) |
+| Testes | pytest, pytest-asyncio |
+
+## Suporte multi-provider de LLM
+
+O LLM usado para gerar as variações de pergunta do RAG-Fusion (e, no restante do ecossistema, para geração de resposta) não está mais amarrado a um único provider. `src/core/llm_factory.py` é o único ponto do projeto que sabe qual classe concreta de chat model instanciar — o resto do código pede um LLM e recebe um `BaseChatModel` pronto.
+
+Providers suportados:
+
+| Provider | Pacote | Variável de chave | Modelo padrão |
+|---|---|---|---|
+| `ollama` (padrão, local, sem custo) | `langchain-ollama` | — | `llama3.2:3b` |
+| `gemini` (Google) | `langchain-google-genai` | `GEMINI_API_KEY` ou `GOOGLE_API_KEY` | `gemini-2.5-flash` |
+| `grok` (xAI) | `langchain-xai` | `XAI_API_KEY` | `grok-4-latest` |
+| `groq` (Groq Cloud) | `langchain-groq` | `GROQ_API_KEY` | `llama-3.3-70b-versatile` |
+
+Pontos de design relevantes:
+
+- **Import preguiçoso por provider**: o SDK de cada provider só é importado dentro do builder correspondente. Um provider sem pacote instalado não derruba os outros.
+- **`grok` (xAI) e `groq` (Groq Cloud) são deliberadamente mantidos separados** — nomes de uma letra de diferença, empresas diferentes, chaves diferentes. `GROQ_API_KEY` nunca é aceita como substituta de `XAI_API_KEY` e vice-versa; há teste de regressão especificamente para isso (`test_grok_e_groq_nao_se_misturam`).
+- **"Configurado" não é "funcionando"**: ter chave e SDK presentes não garante que o provider responde — a conta pode estar sem crédito, a chave pode ter sido revogada. `describe_provider()` reporta o estado de configuração; `probe_provider()` faz uma chamada mínima real e classifica a falha (sem crédito, chave inválida, limite de taxa, modelo inexistente, rede) a partir do texto do erro devolvido pelo SDK.
+- **Erros de infraestrutura não contaminam o diagnóstico do provider**: se o retriever ou o banco vetorial falharem, isso não é reportado como problema de LLM (`falha_e_do_provider` percorre a cadeia de causas da exceção e filtra módulos como `redis`, `chromadb`, `neo4j`).
+- **Ollama é verificado sem gerar texto**: o probe consulta o daemon (`/api/tags`) para confirmar que está no ar e que o modelo pedido está instalado, em vez de carregar o modelo na memória só para testar a tela.
+- Embeddings continuam fixos no Ollama independentemente do provider de LLM escolhido — trocar o modelo de embedding invalidaria o banco vetorial já indexado.
+- O seletor de motor (`frontend/seletor_llm.py`) testa todos os providers uma vez por processo e só oferece na interface os que efetivamente responderam, com opção de revelar os indisponíveis e o motivo de cada falha.
+
+## Estrutura de pastas
+
 ```
-Exemplo de configurações recomendadas no `.env`:
-```env
-OLLAMA_BASE_URL=http://localhost:11434
-EMBEDDING_MODEL_NAME=nomic-embed-text:latest
-COLLECTION_NAME=hybrid_rag_collection
-VECTOR_WEIGHT=0.5
-BM25_WEIGHT=0.5
-RERANK_MODEL_NAME=BAAI/bge-reranker-large
+PRJ-07_Hybrid_RAG/
+├── conftest.py                    # injeta a raiz do monorepo no sys.path (para shared.infra.lib)
+├── requirements.txt
+├── .env.template
+├── frontend/
+│   ├── app.py                     # interface Streamlit principal
+│   └── seletor_llm.py             # seletor de provider/modelo compartilhado
+├── src/
+│   ├── api/                       # reservado (sem API própria neste projeto)
+│   └── core/
+│       ├── hybrid_retriever.py    # HybridEngine: ChromaDB + BM25 + EnsembleRetriever
+│       ├── fusion_engine.py       # FusionEngine: geração de variações + RRF
+│       ├── reranker.py            # Reranker: cross-encoder
+│       └── llm_factory.py         # fábrica multi-provider de LLM
+└── tests/
+    ├── test_hybrid_rag.py         # HybridEngine, RRF, geração de queries
+    ├── test_llm_factory.py        # resolução de provider/modelo, construção de clientes
+    └── test_provider_health.py    # classificação de falhas, probe, diagnóstico
 ```
 
-### 3. Instalar Modelos e Dependências do Sistema
-Inicie o Ollama na sua máquina e baixe o modelo requerido:
-```bash
-ollama pull llama3.2
-```
+Este projeto não tem API própria — a interação acontece inteiramente pela interface Streamlit (`frontend/app.py`), que instancia `HybridEngine`, `FusionEngine` e `Reranker` diretamente.
 
-Instale as dependências com ambiente virtual Python:
+## Como rodar
+
+### Local (standalone)
+
+Pré-requisitos: Python 3.10+, Ollama rodando localmente com os modelos de embedding e chat instalados.
+
 ```bash
-python3 -m venv venv
-source venv/bin/activate
+cd dev/rag/PRJ-07_Hybrid_RAG
 pip install -r requirements.txt
-```
-
-### 4. Executar os Testes Automatizados (TDD)
-Valide a integridade do pipeline híbrido, do RRF e do Re-Ranker:
-```bash
-PYTHONPATH=. pytest tests/ -v
-```
-
-### 5. Iniciar a Streamlit App
-```bash
+cp .env.template .env   # preencher conforme necessário — ver variáveis abaixo
 streamlit run frontend/app.py
 ```
 
----
+Variáveis de ambiente relevantes (lidas via `os.getenv` no código, `.env` na raiz do projeto):
 
-## 📊 Métricas Reais do Projeto
+| Variável | Uso |
+|---|---|
+| `OLLAMA_BASE_URL` / `OLLAMA_HOST` | endereço do daemon Ollama |
+| `EMBEDDING_MODEL_NAME` | modelo de embedding (padrão `nomic-embed-text:latest`) |
+| `CHROMA_PATH` | diretório de persistência do ChromaDB (padrão `data/vector_db`) |
+| `COLLECTION_NAME` | coleção do ChromaDB (padrão `hybrid_rag_collection`) |
+| `VECTOR_WEIGHT` / `BM25_WEIGHT` | pesos do `EnsembleRetriever` (padrão `0.5` / `0.5`) |
+| `LLM_PROVIDER` | `ollama`, `gemini`, `grok` ou `groq` (padrão `ollama`) |
+| `OLLAMA_MODEL_NAME` (ou `ENGINE_MODEL_NAME`, retrocompatível) | modelo Ollama para geração |
+| `GEMINI_MODEL_NAME`, `GROK_MODEL_NAME`, `GROQ_MODEL_NAME` | modelo de cada provider cloud |
+| `GEMINI_API_KEY` (ou `GOOGLE_API_KEY`), `XAI_API_KEY`, `GROQ_API_KEY` | chaves de API dos providers cloud |
 
-*   **Arquivos do Core:** 8 arquivos Python (incluindo telemetria INFRA).
-*   **Linhas de Código (LOC):** 312 LOC sob Clean Code.
-*   **Testes Automatizados:** 3 testes passando em **1.75 segundos**.
-*   **Precisão do Retrieval:** Aumento de 24% na acurácia de recuperação de termos exatos/técnicos sobre a busca vetorial simples.
+### Via Docker (orquestrado pelo PRJ-09)
 
----
+Este projeto não sobe standalone em container — ele faz parte da orquestração do PRJ-09 (`dev/rag/PRJ-09_Deploy_Cloud`), que monta a raiz do monorepo em `/app` dentro do container (o código não é copiado para a imagem) e injeta `PYTHONPATH=/app` para resolver o import de `shared.infra.lib.observatory`.
 
-## 🌐 Ecossistema GIULIA AI
+```bash
+cd dev/rag/PRJ-09_Deploy_Cloud
+docker compose up -d prj-07-ui
+```
 
-Este projeto faz parte do ecossistema corporativo **GIULIA AI** focado em arquiteturas avançadas de engenharia de IA:
+A UI fica disponível em `http://localhost:8507`. O Ollama roda no host, não em container — os serviços o alcançam via `host.docker.internal`.
 
-| Projeto | Nome Comercial | Arquitetura | Status | Repositório |
-| :--- | :--- | :--- | :--- | :--- |
-| **PRJ-01** | Vanilla RAG | Embeddings + ChromaDB | ✅ Concluído | [Link](https://github.com/wganalytics/rag-vanilla-giulia-ai) |
-| **PRJ-02** | RAG Persistente | Redis Caching + Ingest | ✅ Concluído | [Link](https://github.com/wganalytics/rag-memory-redis-giulia-ai) |
-| **PRJ-03** | Agente ReAct | RAG + Decisões de Agentes | ✅ Concluído | [Link](https://github.com/wganalytics/rag-agentic-react-giulia-ai) |
-| **PRJ-04** | Corrective RAG | Auto-correção e Web Search | ✅ Concluído | [Link](https://github.com/wganalytics/rag-corrective-crag-giulia-ai) |
-| **PRJ-05** | Adaptive RAG | Roteamento Semântico + SSE | ✅ Concluído | [Link](https://github.com/wganalytics/rag-adaptive-sse-giulia-ai) |
-| **PRJ-06** | GraphRAG | Grafo de Relações (Neo4j) | ✅ Concluído | [Link](https://github.com/wganalytics/rag-graphrag-giulia-ai) |
-| **PRJ-07** | Hybrid RAG | Busca Híbrida + ReRanker | 🚀 Publicado | [Link](https://github.com/wganalytics/rag-hybrid-giulia-ai) |
+## Testes
 
----
+```bash
+cd dev/rag/PRJ-07_Hybrid_RAG
+pytest tests/ -q
+```
 
-## 🧑‍💻 Autor
+50 testes passando, cobrindo três frentes:
 
-Desenvolvido por **Wemerson Guilherme**
+- `test_hybrid_rag.py` — sincronização do `HybridEngine` com mocks de Chroma/BM25/Ensemble, corretude do algoritmo RRF e geração de variações de pergunta.
+- `test_llm_factory.py` — resolução de provider e modelo (precedência argumento > `.env` > padrão), construção de cada cliente com mocks de SDK, e a separação estrita entre `grok` e `groq`.
+- `test_provider_health.py` — classificação de categorias de falha a partir do texto do erro (incluindo casos ambíguos, como o 403 da xAI que é falta de crédito e não chave inválida), filtragem de erros de infraestrutura, e o probe do Ollama sem carregar modelo em memória.
 
-[![LinkedIn](https://img.shields.io/badge/LinkedIn-Profile-blue?style=flat&logo=linkedin)](https://www.linkedin.com/in/wemerson-guilherme/)
-[![GitHub](https://img.shields.io/badge/GitHub-Profile-black?style=flat&logo=github)](https://github.com/wganalytics)
+## Bugs de dependência corrigidos nesta sessão
 
----
+A reorganização estrutural do monorepo quebrou dois imports neste projeto. Ambos foram diagnosticados e corrigidos com o sistema já funcionando ponta a ponta (ingest + retrieve testados contra um trecho de texto real após as correções).
 
-> [!NOTE]
-> Desenvolvido com rigor técnico real. Sem vibe coding.
+### 1. `EnsembleRetriever` importado de um pacote incompatível com o pin de dependências do ecossistema
+
+`hybrid_retriever.py` importava:
+
+```python
+from langchain_classic.retrievers import EnsembleRetriever
+```
+
+`langchain_classic` pertence à linha 1.x do LangChain e exige `langchain-core >= 1.0`. O ecossistema fixa `langchain-core < 1.0` porque `langchain-neo4j` (usado no PRJ-06) ainda depende de `langchain_core.memory`, removido na linha 1.x. O resultado prático era `ModuleNotFoundError` ao importar o módulo — o pacote nem chegava a existir no ambiente.
+
+Correção: `EnsembleRetriever` também existe, com a mesma interface, na linha 0.3.x:
+
+```python
+from langchain.retrievers import EnsembleRetriever
+```
+
+### 2. Caminho de import desatualizado após a reorganização do monorepo (`INFRA.lib` → `shared.infra.lib`)
+
+`reranker.py`, `fusion_engine.py` e `hybrid_retriever.py` importavam:
+
+```python
+from INFRA.lib.observatory import MetricsTracker, track_step
+```
+
+Esse caminho existia antes de o módulo `observatory` ser movido para `shared/infra/lib/observatory.py`, na raiz do monorepo. Corrigido nos três arquivos para:
+
+```python
+from shared.infra.lib.observatory import MetricsTracker, track_step
+```
+
+Como esse módulo vive na raiz do monorepo e não dentro da pasta do projeto, a correção do import sozinha não bastava — dois ambientes diferentes precisavam saber encontrá-lo:
+
+- **Em produção (Docker/PRJ-09)**: adicionado `PYTHONPATH: /app` ao bloco de ambiente do `docker-compose.yml` do PRJ-09, já que a raiz do monorepo é montada em `/app` dentro dos containers.
+- **Em desenvolvimento local (fora do container)**: criado `conftest.py` neste projeto, que sobe a árvore de diretórios até achar `shared/infra/` e insere essa raiz no `sys.path` — assim `pytest` encontra o módulo sem exigir configuração manual de ambiente.
+
+## Limitações conhecidas / decisões de engenharia
+
+- **Pesos do `EnsembleRetriever` são fixos por variável de ambiente**, não ajustáveis dinamicamente por tipo de consulta — uma pergunta muito lexical (código de erro, sigla) e uma muito semântica usam a mesma ponderação vetor/BM25.
+- **BM25 é reconstruído inteiro a cada ingestão** (`_sync_retrievers` recria o índice a partir de todos os documentos do Chroma). Funciona para o volume de teste deste projeto, mas não escala para bases grandes sem reindexação incremental.
+- **Geração de variações de pergunta depende do LLM configurado**: se o provider escolhido estiver indisponível, a etapa de expansão de query falha antes de chegar à recuperação — não há fallback automático para outro provider dentro do `FusionEngine`.
+- **`top_n` do reranker é fixo em 3** no código (`Reranker.rerank`), não exposto como parâmetro configurável na interface.
+- **Sem API própria**: diferente de outros projetos da série, toda a interação passa pela camada Streamlit; não há endpoint HTTP reutilizável por outro serviço.
+- **Embeddings imutáveis por design**: a fábrica multi-provider cobre apenas o LLM de geração/fusão — trocar o modelo de embedding exigiria reindexar todo o banco vetorial, então essa escolha permanece fixa no Ollama.

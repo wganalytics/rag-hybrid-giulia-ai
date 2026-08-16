@@ -15,14 +15,20 @@ st.set_page_config(page_title="Hybrid RAG + Fusion", layout="wide")
 st.title("🎯 PRJ-07: Motor de Busca de Alta Precisão")
 st.markdown("---")
 
+from seletor_llm import selecionar_motor  # mesma pasta do app (Streamlit poe no path)
+_provider, _modelo = selecionar_motor()
+
+
 @st.cache_resource
-def load_system():
+def load_system(provider: str, modelo: str):
+    """Cacheado por provider+modelo: trocar o motor reconstrói o sistema."""
     hybrid = HybridEngine()
-    fusion = FusionEngine(hybrid)
+    fusion = FusionEngine(hybrid, provider=provider, model=modelo)
     reranker = Reranker(tracker=hybrid.tracker)
     return hybrid, fusion, reranker
 
-hybrid, fusion, reranker = load_system()
+
+hybrid, fusion, reranker = load_system(_provider, _modelo)
 
 # Sidebar para Ingestão
 with st.sidebar:

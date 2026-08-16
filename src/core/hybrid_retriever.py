@@ -4,9 +4,12 @@ from dotenv import load_dotenv
 from langchain_community.retrievers import BM25Retriever
 from langchain_chroma import Chroma
 from langchain_ollama import OllamaEmbeddings
-from langchain_classic.retrievers import EnsembleRetriever
+# langchain_classic pertence à linha 1.x do LangChain, que exige
+# langchain-core >= 1.0 — incompatível com o langchain-neo4j usado no
+# ecossistema. Na linha 0.3.x o EnsembleRetriever vive aqui.
+from langchain.retrievers import EnsembleRetriever
 from langchain_core.documents import Document
-from INFRA.lib.observatory import MetricsTracker, track_step
+from shared.infra.lib.observatory import MetricsTracker, track_step
 
 load_dotenv()
 
